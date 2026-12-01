@@ -2,6 +2,7 @@
 --  Gym & class booking — security model
 --  File: postgres/security.sql   (run AFTER schema, seed and views)
 --  Run:  psql -U postgres -d gym -f postgres/security.sql
+--  Run it LAST (after logic.sql and booking.sql): it secures their functions.
 --
 --  3 group roles (what a kind of user may do):
 --     gym_admin    -> everything
@@ -63,13 +64,33 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO gym_admin;
 GRANT SELECT ON gym_class, room, class_session, booking,
                 v_upcoming_sessions TO gym_trainer;
 
--- member: read the timetable, read + create + cancel bookings
+-- member: read the timetable, read + cancel her bookings
 GRANT SELECT ON gym_class, room, class_session,
                 v_upcoming_sessions TO gym_member;
-GRANT SELECT, INSERT ON booking TO gym_member;
+GRANT SELECT ON booking TO gym_member;
 GRANT UPDATE (status) ON booking TO gym_member;   -- only the status column
-GRANT USAGE ON SEQUENCE booking_booking_id_seq TO gym_member;
+-- NO direct INSERT on booking: a member books ONLY through book_seat(),
+-- so every booking goes through the FOR UPDATE lock (no overbooking).
 -- no DELETE, no access to payment / subscription / person (personal data)
+
+
+-- functions (from logic.sql / booking.sql):
+-- by default EVERYONE (PUBLIC) may execute a function -> close, then open
+REVOKE EXECUTE ON FUNCTION book_seat(INT, INT)          FROM PUBLIC;
+REVOKE EXECUTE ON PROCEDURE renew_subscription(INT, VARCHAR, VARCHAR, INT) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION book_seat(INT, INT)          TO gym_member, gym_admin;
+GRANT  EXECUTE ON PROCEDURE renew_subscription(INT, VARCHAR, VARCHAR, INT) TO gym_admin;
+-- (a member must not create subscriptions + payments herself)
+
+-- These two helpers must see ALL rows to give a correct answer:
+--  * remaining_seats counts EVERY booking of a session, but under RLS a
+--    member would only see her own -> wrong number of free seats;
+--  * the trigger calls is_subscription_active while a member is booking,
+--    and members have no right to read the subscription table.
+-- SECURITY DEFINER = run with the owner's rights. Safe here because they
+-- only return a number / a boolean, never the hidden rows themselves.
+ALTER FUNCTION remaining_seats(INT)        SECURITY DEFINER SET search_path = public;
+ALTER FUNCTION is_subscription_active(INT) SECURITY DEFINER SET search_path = public;
 
 
 -- ---------------------------------------------------------------------
@@ -106,7 +127,9 @@ CREATE POLICY admin_all ON booking
 -- ---------------------------------------------------------------------
 -- SET ROLE member_4;                -- Selma
 -- SELECT * FROM booking;            -- only Selma's 2 bookings
--- INSERT INTO booking (member_id, session_id) VALUES (5, 4);  -- ERROR: in Rania's name
+-- SELECT book_seat(4, 3);           -- OK: Selma books Pilates for herself
+-- SELECT book_seat(5, 3);           -- ERROR: cannot book for member 5
+-- INSERT INTO booking (member_id, session_id) VALUES (4, 4);  -- ERROR: must use book_seat()
 -- SELECT * FROM payment;            -- ERROR: permission denied
 -- RESET ROLE;
 --
