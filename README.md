@@ -31,60 +31,63 @@ mongo/
 
 ---
 
-## How to run
+## How to run (course Docker lab)
 
-Open a terminal **in the repository folder**. The commands below start the two engines and run every file in the
-required order. They can be run again at any time: every script drops and recreates its own objects.
+Tested on the course lab (`advdb-lab` compose file): **PostgreSQL 18** (`advdb-postgres`, user `student`)
+and **MongoDB 8** (`advdb-mongo`, user `student`). Every script drops and recreates its own objects,
+so everything can be run again at any time.
 
-### 1. Start the engines
-
-**With the course Docker lab** (`docker compose up -d` in the lab folder): use its PostgreSQL and MongoDB
-containers and replace `gym-pg` / `gym-mongo` and the user `postgres` below with the lab's names
-(see `docker compose ps`). Copy or mount this repository so the files are visible inside the containers.
-
-**Standalone** (what we tested with):
+### 1. Start the lab (in the lab folder, the one with `docker-compose.yml`)
 
 ```bash
-docker run --name gym-pg    -e POSTGRES_PASSWORD=postgres -v "${PWD}:/work" -p 5432:5432  -d postgres:16
-docker run --name gym-mongo                               -v "${PWD}:/work" -p 27017:27017 -d mongo:7
+docker compose --profile sql --profile doc up -d
+docker compose ps          # advdb-postgres and advdb-mongo must be "Up"
 ```
 
-### 2. PostgreSQL: create the database and run the files **in this order**
+### 2. Copy our scripts into the containers (in THIS repository's folder)
 
 ```bash
-docker exec gym-pg psql -U postgres -c "DROP DATABASE IF EXISTS gym" -c "CREATE DATABASE gym"
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/schema.sql
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/seed.sql
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/logic.sql
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/booking.sql
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/views.sql
-docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/security.sql
+docker cp postgres/. advdb-postgres:/tmp/gym-postgres
+docker cp mongo/.    advdb-mongo:/tmp/gym-mongo
+```
+
+### 3. PostgreSQL: create the `gym` database and run the files **in this order**
+
+```bash
+docker exec advdb-postgres psql -U student -d advdb -c "DROP DATABASE IF EXISTS gym" -c "CREATE DATABASE gym"
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/schema.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/seed.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/logic.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/booking.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/views.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-postgres/security.sql
 ```
 
 `security.sql` must be last: it grants and revokes rights on the tables, views and functions created by the other files.
 
-### 3. MongoDB: load and query (database `gym`)
+### 4. MongoDB: load and query (database `gym`)
 
 ```bash
-docker exec gym-mongo mongosh gym /work/mongo/workout_programs_seed.js
-docker exec gym-mongo mongosh gym /work/mongo/progress_logs_seed.js
-docker exec gym-mongo mongosh gym /work/mongo/workout_programs_queries.js
-docker exec gym-mongo mongosh gym /work/mongo/progress_logs_queries.js
+docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin" /tmp/gym-mongo/workout_programs_seed.js
+docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin" /tmp/gym-mongo/progress_logs_seed.js
+docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin" /tmp/gym-mongo/workout_programs_queries.js
+docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin" /tmp/gym-mongo/progress_logs_queries.js
 ```
 
-### 4. Interactive shells
+### 5. Interactive shells
 
 ```bash
-docker exec -it gym-pg    psql -U postgres -d gym
-docker exec -it gym-mongo mongosh gym
+docker exec -it advdb-postgres psql -U student -d gym
+docker exec -it advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin"
 ```
 
 ### Rebuild from scratch
 
 ```bash
-docker rm -f gym-pg gym-mongo
+docker compose down -v     # in the lab folder: stops AND wipes all data
+docker compose --profile sql --profile doc up -d
 ```
-then repeat steps 1 to 3 (with the course lab: `docker compose down -v` then `docker compose up -d`).
+then repeat steps 2 to 4.
 
 ---
 
@@ -109,7 +112,7 @@ then repeat steps 1 to 3 (with the course lab: `docker compose down -v` then `do
 
 ## Live demo script
 
-Inside `psql` (`docker exec -it gym-pg psql -U postgres -d gym`):
+Inside `psql` (`docker exec -it advdb-postgres psql -U student -d gym`):
 
 ```sql
 -- 1. Timetable with free seats (view)
