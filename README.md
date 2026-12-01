@@ -1,1 +1,144 @@
-# gym-polyglot-bda
+# Gym & Class Booking — Polyglot Persistence Capstone
+
+Advanced Databases (UEF11) · Université Constantine 2 · 2026/2027
+Team: Selssabil & Nada
+
+A gym where members subscribe, book seats in scheduled classes and check in.
+
+* **PostgreSQL** (object-relational core): people, subscriptions, payments, classes, sessions, bookings, check-ins.
+* **MongoDB** (document store): workout programs and members' progress logs, two deeply nested, variable-shape structures.
+
+The same ids link both engines: `trainer_id` and `member_id` in MongoDB are `person_id` in PostgreSQL.
+
+---
+
+## Repository layout
+
+```
+postgres/
+  schema.sql     types, inheritance, 10 tables, PK / FK / CHECK / UNIQUE
+  seed.sql       hand-written reference data (3 trainers, 6 members, 5 sessions, ...)
+  logic.sql      2 functions, 1 trigger, 1 procedure
+  booking.sql    concurrency-safe booking book_seat() (SELECT ... FOR UPDATE) + two-window demo
+  views.sql      1 view + 1 materialized view
+  security.sql   3 roles, GRANT / REVOKE, row-level security   (run LAST)
+mongo/
+  workout_programs_seed.js     2,002 program documents (program > weeks > days > exercises)
+  workout_programs_queries.js  6 queries, incl. 2 aggregations and an arrayFilters update
+  progress_logs_seed.js        ~12,000 training-session documents for 1,000 members
+  progress_logs_queries.js     3 aggregation queries
+```
+
+---
+
+## How to run
+
+Open a terminal **in the repository folder**. The commands below start the two engines and run every file in the
+required order. They can be run again at any time: every script drops and recreates its own objects.
+
+### 1. Start the engines
+
+**With the course Docker lab** (`docker compose up -d` in the lab folder): use its PostgreSQL and MongoDB
+containers and replace `gym-pg` / `gym-mongo` and the user `postgres` below with the lab's names
+(see `docker compose ps`). Copy or mount this repository so the files are visible inside the containers.
+
+**Standalone** (what we tested with):
+
+```bash
+docker run --name gym-pg    -e POSTGRES_PASSWORD=postgres -v "${PWD}:/work" -p 5432:5432  -d postgres:16
+docker run --name gym-mongo                               -v "${PWD}:/work" -p 27017:27017 -d mongo:7
+```
+
+### 2. PostgreSQL: create the database and run the files **in this order**
+
+```bash
+docker exec gym-pg psql -U postgres -c "DROP DATABASE IF EXISTS gym" -c "CREATE DATABASE gym"
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/schema.sql
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/seed.sql
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/logic.sql
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/booking.sql
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/views.sql
+docker exec gym-pg psql -U postgres -d gym -v ON_ERROR_STOP=1 -f /work/postgres/security.sql
+```
+
+`security.sql` must be last: it grants and revokes rights on the tables, views and functions created by the other files.
+
+### 3. MongoDB: load and query (database `gym`)
+
+```bash
+docker exec gym-mongo mongosh gym /work/mongo/workout_programs_seed.js
+docker exec gym-mongo mongosh gym /work/mongo/progress_logs_seed.js
+docker exec gym-mongo mongosh gym /work/mongo/workout_programs_queries.js
+docker exec gym-mongo mongosh gym /work/mongo/progress_logs_queries.js
+```
+
+### 4. Interactive shells
+
+```bash
+docker exec -it gym-pg    psql -U postgres -d gym
+docker exec -it gym-mongo mongosh gym
+```
+
+### Rebuild from scratch
+
+```bash
+docker rm -f gym-pg gym-mongo
+```
+then repeat steps 1 to 3 (with the course lab: `docker compose down -v` then `docker compose up -d`).
+
+---
+
+## What each requirement maps to
+
+| Requirement | Where |
+|---|---|
+| ≥ 6 tables in 3NF with PK, FK, CHECK, UNIQUE | `schema.sql`: 10 tables, e.g. `UNIQUE (member_id, session_id)`, `CHECK (end_date > start_date)` |
+| Composite type | `address_t (street, city, wilaya)`, column `person.address` |
+| Array column | `trainer.specialties TEXT[]` |
+| Inheritance | `person` → `member`, `trainer` (PK / UNIQUE re-declared in each child, since they are not inherited) |
+| ≥ 2 functions | `is_subscription_active()`, `remaining_seats()`, `book_seat()` |
+| Trigger | `booking_check_subscription`: BEFORE INSERT/UPDATE on `booking`, refuses an expired subscription |
+| Procedure | `renew_subscription()`: subscription + payment in one transaction |
+| Concurrency-safe operation | `book_seat()`: `SELECT ... FOR UPDATE` on the session row prevents overbooking the last seat (write skew) |
+| View / materialized view | `v_upcoming_sessions` / `mv_monthly_revenue` |
+| Roles, GRANT / REVOKE, RLS | `gym_admin`, `gym_trainer`, `gym_member`; RLS on `booking` |
+| NoSQL store, native model | MongoDB: `workout_programs` (nested tree), `progress_logs` (one document per session) |
+| ≥ 5 queries incl. aggregation | 9 queries, 5 of them aggregation pipelines |
+
+---
+
+## Live demo script
+
+Inside `psql` (`docker exec -it gym-pg psql -U postgres -d gym`):
+
+```sql
+-- 1. Timetable with free seats (view)
+SELECT * FROM v_upcoming_sessions ORDER BY starts_at;
+
+-- 2. Object-relational features
+SELECT first_name, (address).city FROM member;                       -- composite type
+SELECT first_name FROM trainer WHERE 'yoga' = ANY (specialties);     -- array
+SELECT first_name, tableoid::regclass FROM person;                   -- inheritance
+
+-- 3. Trigger: Walid (member 8) has an expired subscription
+SELECT book_seat(8, 1);                       -- ERROR: no active subscription
+CALL renew_subscription(8, 'monthly', 'cash');
+SELECT book_seat(8, 1);                       -- OK now
+
+-- 4. Row-level security
+SET ROLE member_4;                            -- Selma
+SELECT * FROM booking;                        -- only her own bookings
+SELECT * FROM payment;                        -- ERROR: permission denied
+RESET ROLE;
+
+-- 5. Materialized view needs a refresh
+SELECT * FROM mv_monthly_revenue ORDER BY month;
+REFRESH MATERIALIZED VIEW mv_monthly_revenue;
+SELECT * FROM mv_monthly_revenue ORDER BY month;
+```
+
+Concurrency (two terminals, both in `psql`): follow the step tables at the end of `postgres/booking.sql`.
+Session 5 (Yoga, 10 Dec) has capacity 2 with one seat left: without the lock both members get a seat;
+with `book_seat()` the second one waits, then gets `Session 5 is full`.
+
+Test logins created by `security.sql`: `admin_user`, `trainer_1` (Amine), `member_4` (Selma), `member_5` (Rania).
