@@ -30,10 +30,23 @@
 CREATE OR REPLACE FUNCTION book_seat(p_member_id INT, p_session_id INT)
 RETURNS INT
 LANGUAGE plpgsql
+SECURITY DEFINER              -- runs with the owner's rights (see below)
+SET search_path = public
 AS $$
 DECLARE
     v_booking_id INT;
+    -- who is calling? (the role set with SET ROLE, else the login user)
+    v_caller TEXT := CASE WHEN current_setting('role') <> 'none'
+                          THEN current_setting('role') ELSE session_user END;
 BEGIN
+    -- 0) SECURITY DEFINER: a member has no UPDATE right on class_session,
+    --    so she could not take the FOR UPDATE lock herself. The function
+    --    runs as its owner instead. Because the owner bypasses RLS, we
+    --    re-check here what RLS would check: a member books only for herself.
+    IF v_caller LIKE 'member\_%' AND v_caller <> 'member_' || p_member_id THEN
+        RAISE EXCEPTION 'Role % cannot book for member %', v_caller, p_member_id;
+    END IF;
+
     -- 1) Lock the session row. A second booking of the same session
     --    waits HERE until our transaction ends (COMMIT or ROLLBACK).
     --    Bookings of other sessions are not blocked (row lock, not table lock).
