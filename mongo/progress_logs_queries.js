@@ -1,63 +1,111 @@
 // =====================================================================
-//  Gym — MongoDB queries on progress_logs (Component B)
-//  File: mongo/progress_logs_queries.js   (run AFTER progress_logs_seed.js)
+//  Gym — MongoDB queries on workout_programs   (owner: Selssabil)
+//  File: mongo/workout_programs_queries.js
+//  Run:  mongosh gym mongo/workout_programs_queries.js
+//  (or copy each query into mongosh one by one for the demo)
 // =====================================================================
 
 db = db.getSiblingDB("gym");
 
 // ---------------------------------------------------------------------
-// Q1 — A member's weight over the months (member 4 = Selma)
-//   $match : keep only this member's logs (uses the index member_id+date)
-//   $group : one group per month ("2026-01", "2026-02", ...),
-//            average weight of the sessions in that month
-//   $sort  : months in order
+// Q1 — Find programs by level and goal (filter + projection + sort)
+//      "Show me the beginner weight-loss programs, shortest first."
+//      Uses the index { level: 1, goal: 1 }.
 // ---------------------------------------------------------------------
-print("\n=== Q1: weight of member 4 per month ===");
-printjson(db.progress_logs.aggregate([
-  { $match: { member_id: 4 } },
-  { $group: {
-      _id: { $dateToString: { format: "%Y-%m", date: "$date" } },
-      avg_weight_kg: { $avg: "$body.weight_kg" },
-      sessions: { $sum: 1 }
-  } },
-  { $sort: { _id: 1 } },
-  { $project: { _id: 0, month: "$_id", sessions: 1,
-                avg_weight_kg: { $round: ["$avg_weight_kg", 1] } } }
-]).toArray());
+print("\n--- Q1: beginner weight-loss programs ---");
+printjson(
+  db.workout_programs.find(
+    { level: "beginner", goal: "weight_loss" },
+    { _id: 0, code: 1, name: 1, duration_weeks: 1, trainer_id: 1 }
+  ).sort({ duration_weeks: 1 }).limit(5).toArray()
+);
 
 // ---------------------------------------------------------------------
-// Q2 — The 5 most used exercises (all members)
-//   $unwind : one document per exercise of each session
-//   $group  : count by exercise name
-//   $sort   : most used first
-//   $limit  : keep 5
+// Q2 — The full program of ONE member, in ONE read, no JOIN
+//      "Which programs is member 4 (Selma) following?"
+//      enrolled_members is an array: MongoDB matches if 4 is inside it.
+//      In PostgreSQL this would need program + week + day + exercise
+//      tables and 3 JOINs to rebuild the same tree.
 // ---------------------------------------------------------------------
-print("\n=== Q2: top 5 exercises ===");
-printjson(db.progress_logs.aggregate([
-  { $unwind: "$exercises" },
-  { $group: { _id: "$exercises.name", times: { $sum: 1 } } },
-  { $sort: { times: -1 } },
-  { $limit: 5 }
-]).toArray());
+print("\n--- Q2: programs followed by member 4 ---");
+printjson(
+  db.workout_programs.find(
+    { enrolled_members: 4 },
+    { _id: 0, code: 1, name: 1, level: 1, weeks: 1 }
+  ).limit(1).toArray()
+);
 
 // ---------------------------------------------------------------------
-// Q3 — Personal best of member 4 on the squat
-//   2 levels of arrays: exercises[] then sets[], so 2 $unwind
-//   $match  (1st) : this member only (index)
-//   $unwind       : one document per exercise
-//   $match  (2nd) : keep only the squat
-//   $unwind       : one document per set
-//   $sort/$limit  : the heaviest set
+// Q3 — Search INSIDE the nested tree (dot notation through arrays)
+//      "Programs that contain Deadlift heavier than 100 kg."
+//      $elemMatch: both conditions must be true on the SAME exercise.
 // ---------------------------------------------------------------------
-print("\n=== Q3: squat personal best of member 4 ===");
-printjson(db.progress_logs.aggregate([
-  { $match: { member_id: 4 } },
-  { $unwind: "$exercises" },
-  { $match: { "exercises.name": "squat" } },
-  { $unwind: "$exercises.sets" },
-  { $sort: { "exercises.sets.weight_kg": -1 } },
-  { $limit: 1 },
-  { $project: { _id: 0, date: 1,
-                weight_kg: "$exercises.sets.weight_kg",
-                reps: "$exercises.sets.reps" } }
-]).toArray());
+print("\n--- Q3: programs with a deadlift > 100 kg ---");
+print(
+  db.workout_programs.countDocuments({
+    "weeks.days.exercises": { $elemMatch: { name: "deadlift", weight_kg: { $gt: 100 } } }
+  }) + " programs"
+);
+
+// ---------------------------------------------------------------------
+// Q4 — AGGREGATION: the most used exercises in all programs
+//      $unwind opens each array level (weeks -> days -> exercises),
+//      then $group counts per exercise name.
+// ---------------------------------------------------------------------
+print("\n--- Q4: top 5 exercises (aggregation) ---");
+printjson(
+  db.workout_programs.aggregate([
+    { $unwind: "$weeks" },
+    { $unwind: "$weeks.days" },
+    { $unwind: "$weeks.days.exercises" },
+    { $group: {
+        _id: "$weeks.days.exercises.name",
+        times_used: { $sum: 1 },
+        programs:   { $addToSet: "$code" }
+    }},
+    { $project: { _id: 0, exercise: "$_id", times_used: 1, nb_programs: { $size: "$programs" } } },
+    { $sort: { times_used: -1 } },
+    { $limit: 5 }
+  ]).toArray()
+);
+
+// ---------------------------------------------------------------------
+// Q5 — AGGREGATION: per trainer, how many programs / members / avg length
+//      trainer_id is the same id as trainer.person_id in PostgreSQL.
+// ---------------------------------------------------------------------
+print("\n--- Q5: stats per trainer (aggregation) ---");
+printjson(
+  db.workout_programs.aggregate([
+    { $group: {
+        _id: "$trainer_id",
+        nb_programs: { $sum: 1 },
+        avg_weeks:   { $avg: "$duration_weeks" },
+        enrolments:  { $sum: { $size: "$enrolled_members" } }
+    }},
+    { $project: { _id: 0, trainer_id: "$_id", nb_programs: 1, enrolments: 1,
+                  avg_weeks: { $round: ["$avg_weeks", 1] } } },
+    { $sort: { trainer_id: 1 } }
+  ]).toArray()
+);
+
+// ---------------------------------------------------------------------
+// Q6 — UPDATE deep inside the arrays (arrayFilters)
+//      "The trainer of PRG-0001 sets EVERY squat of the program to 5 sets."
+//      $[]  = every week
+//      $[d] = only days that HAVE exercises (rest days have none)
+//      $[ex]= only exercises named squat
+//      $set (not $inc): the update is IDEMPOTENT -> running it again
+//      gives the same result (5 sets), so the demo can be replayed.
+//      1st run: modifiedCount 1 · next runs: modifiedCount 0 (already 5).
+// ---------------------------------------------------------------------
+print("\n--- Q6: set every squat of PRG-0001 to 5 sets ---");
+printjson(
+  db.workout_programs.updateOne(
+    { code: "PRG-0001" },
+    { $set: { "weeks.$[].days.$[d].exercises.$[ex].sets": 5 } },
+    { arrayFilters: [ { "d.exercises": { $exists: true } }, { "ex.name": "squat" } ] }
+  )
+);
+printjson(
+  db.workout_programs.findOne({ code: "PRG-0001" }, { _id: 0, "weeks.days.exercises": 1 })
+);
