@@ -24,9 +24,10 @@ postgres/
   security.sql   3 roles, GRANT / REVOKE, row-level security   (run LAST)
 mongo/
   workout_programs_seed.js     2,002 program documents (program > weeks > days > exercises)
-  workout_programs_queries.js  6 queries, incl. 2 aggregations and an arrayFilters update
+  workout_programs_queries.js  6 queries, incl. 2 aggregations and an idempotent arrayFilters update
   progress_logs_seed.js        ~12,000 training-session documents for 1,000 members
   progress_logs_queries.js     3 aggregation queries
+  JUSTIFICATION.md             why MongoDB for this slice (access pattern, fit, what PostgreSQL would lose)
 ```
 
 ---
