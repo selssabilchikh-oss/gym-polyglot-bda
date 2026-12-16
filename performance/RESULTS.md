@@ -1,9 +1,8 @@
 # Part C — Performance & tuning study (results)
 
-Measured on PostgreSQL 18.7 (`postgres:18` image, same as the course lab), one CPU core per query
-(`max_parallel_workers_per_gather = 0`), warm cache, 2nd run kept.
-**Re-run `02_before.sql` / `04_after.sql` on your own PC and replace the numbers with yours before the oral:
-the plans will be the same, the milliseconds will differ.**
+Measured on Selssabil's PC, in the course lab (`advdb-postgres`, PostgreSQL 18), one CPU core per query
+(`max_parallel_workers_per_gather = 0`), warm cache.
+Total size of `checkin` after loading: 142 MB (table + primary key).
 
 ## Volume (generate_series, `01_volume.sql`)
 
@@ -37,9 +36,9 @@ the plans will be the same, the milliseconds will differ.**
 
 | Query | Plan before | Time before | Pages before | Plan after | Time after | Pages after | Speed-up |
 |---|---|---|---|---|---|---|---|
-| Q1 | Seq Scan + Sort | 35.1 ms | 15,404 | Bitmap Index Scan on `idx_checkin_member_at` | 0.55 ms | 66 | ≈ 64× |
-| Q2 | Seq Scan + Sort | 37.1 ms | 15,404 | **Index Only Scan** on `idx_checkin_at` (Heap Fetches: 0) | 5.7 ms | 29 | ≈ 6.5× |
-| Q3 | Seq Scan (JSONB filter on every row) | 194.1 ms | 15,404 | Bitmap Index Scan on `idx_checkin_meta` + Bitmap Heap Scan | 32.9 ms | 11,273 | ≈ 6× |
+| Q1 | Seq Scan + Sort | 74.2 ms | 15,404 | Bitmap Index Scan on `idx_checkin_member_at` | 0.41 ms | 60 | ≈ 180× |
+| Q2 | Seq Scan + HashAggregate + Sort | 79.7 ms | 15,404 | **Index Only Scan** on `idx_checkin_at` (Heap Fetches: 0) | 13.1 ms | 26 | ≈ 6× |
+| Q3 | Seq Scan (JSONB filter on every row) | 368.1 ms | 15,404 | Bitmap Index Scan on `idx_checkin_meta` + Bitmap Heap Scan | 41.5 ms | 11,208 | ≈ 9× |
 
 "Pages" = `Buffers: shared hit + read` (8 KB pages) of the scan node.
 
@@ -52,12 +51,12 @@ Reading the results:
 
 | Measure | Without the 3 indexes | With them |
 |---|---|---|
-| Disk | table 120 MB (+ 21 MB primary key) | + 51 MB (30 MB + 17 MB + 3.6 MB) → indexes ≈ 60 % of the table size |
-| Insert 100,000 check-ins | ≈ 0.6 s | ≈ 1.1 s (≈ 1.8× slower) |
+| Disk | table 120 MB (+ 21 MB primary key) | + 51 MB (30 MB + 17 MB + 3.6 MB) → all indexes 73 MB ≈ 60 % of the table size |
+| Insert 100,000 check-ins | 1.8 s (1,823 ms) | 3.9 s (3,889 ms) → ≈ 2.1× slower |
 
 Every new check-in now updates the table **and** 3 extra structures. For a gym this is the right choice:
 check-ins arrive a few per minute but are read constantly (app, dashboard, reports), so we trade a slower
-write and ~50 MB of disk for reads 6–60× faster. On a write-heavy stream (sensors, logs) we would keep
+write and ~50 MB of disk for reads 6–180× faster. On a write-heavy stream (sensors, logs) we would keep
 fewer indexes, or create them only after a bulk load (`01_volume.sql` loads the data **before** creating
 indexes for exactly this reason). GIN has an extra write cost; PostgreSQL softens it with its *fastupdate*
 pending list, which is merged later (by VACUUM).
