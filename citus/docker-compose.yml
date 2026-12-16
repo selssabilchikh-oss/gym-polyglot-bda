@@ -1,0 +1,73 @@
+# =====================================================================
+#  BONUS (Part C) — a small Citus cluster for the gym project
+#  File: citus/docker-compose.yml
+#
+#  The course lab (advdb-lab) has no Citus service, so this file starts
+#  a SEPARATE mini-cluster next to it:
+#     citus-coordinator  -> receives our SQL, plans it, sends it to workers
+#     citus-worker1      -> stores half of the shards
+#     citus-worker2      -> stores the other half
+#  Image: official citusdata/citus, Citus 15 on PostgreSQL 18
+#  (same PostgreSQL version as advdb-postgres).
+#
+#  Port 5433 on the PC (5432 is already used by advdb-postgres).
+#  Workers have no port on the PC: only the coordinator talks to them.
+#
+#  Commands (run them INSIDE this citus/ folder):
+#     docker compose up -d        # start the 3 nodes
+#     docker compose ps           # check they are "running (healthy)"
+#     docker compose down         # stop, keep data
+#     docker compose down -v      # stop AND wipe data
+# =====================================================================
+
+name: gym-citus
+
+x-citus-node: &citus-node
+  image: citusdata/citus:15.0-pg18
+  environment:
+    POSTGRES_USER: student
+    POSTGRES_PASSWORD: student
+    POSTGRES_DB: gym
+    # The nodes connect to each other without a password.
+    # OK for a lab on one PC; never do this on a real server.
+    POSTGRES_HOST_AUTH_METHOD: trust
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U student -d gym"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+
+services:
+  coordinator:
+    <<: *citus-node
+    container_name: citus-coordinator
+    hostname: coordinator
+    ports:
+      - "5433:5432"
+    volumes:
+      - citus_coord:/var/lib/postgresql
+      - ./:/work:ro          # our .sql files, readable at /work inside
+    depends_on:
+      worker1:
+        condition: service_healthy
+      worker2:
+        condition: service_healthy
+
+  worker1:
+    <<: *citus-node
+    container_name: citus-worker1
+    hostname: worker1
+    volumes:
+      - citus_w1:/var/lib/postgresql
+
+  worker2:
+    <<: *citus-node
+    container_name: citus-worker2
+    hostname: worker2
+    volumes:
+      - citus_w2:/var/lib/postgresql
+
+volumes:
+  citus_coord:
+  citus_w1:
+  citus_w2:

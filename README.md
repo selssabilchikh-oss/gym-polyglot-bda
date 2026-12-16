@@ -30,6 +30,13 @@ performance/                   Part C: performance & tuning study
   04_after.sql     same 3 queries, after the indexes
   05_tradeoff.sql  index size + insert cost with / without indexes (rolled back)
   RESULTS.md       before / after table and the trade-off discussion
+citus/                         Part C BONUS: distributed checkin with Citus (separate cluster)
+  docker-compose.yml   1 coordinator + 2 workers (citusdata/citus:15.0-pg18, port 5433)
+  01_cluster.sql       register the 2 workers
+  02_tables.sql        member (reference table), checkin_single (1 node), checkin (create_distributed_table)
+  queries.sql          Q1-Q3 of Part C + Q4 (full scan + join), included by 03
+  03_compare.sql       same queries, EXPLAIN (ANALYZE, BUFFERS), single-node vs distributed
+  RESULTS.md           results and trade-off
 mongo/
   workout_programs_seed.js     2,002 program documents (program > weeks > days > exercises)
   workout_programs_queries.js  6 queries, incl. 2 aggregations and an idempotent arrayFilters update
@@ -96,6 +103,31 @@ docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym
 
 `01_volume.sql` takes about 10 to 30 seconds. Run `02_before.sql` twice and keep the second output (warm cache).
 Results and discussion: `performance/RESULTS.md`.
+
+### 5b. Part C bonus: Citus (single-node vs distributed)
+
+The course lab has no Citus, so `citus/docker-compose.yml` starts its own small cluster
+(1 coordinator + 2 workers, PostgreSQL 18 + Citus 15). It does not touch the lab: other container names,
+port **5433** (the lab uses 5432). It needs about 1 GB of free RAM; the first `up` downloads the image (~170 MB).
+Commands for Windows PowerShell (they also work in any terminal):
+
+```bash
+cd citus                       # the citus/ folder of THIS repository
+docker compose up -d           # start coordinator + worker1 + worker2
+docker compose ps              # the 3 must be "Up ... (healthy)"
+
+docker exec citus-coordinator psql -U student -d gym -v ON_ERROR_STOP=1 -f /work/01_cluster.sql
+docker exec citus-coordinator psql -U student -d gym -v ON_ERROR_STOP=1 -f /work/02_tables.sql
+docker exec citus-coordinator psql -U student -d gym -f /work/03_compare.sql
+docker exec citus-coordinator psql -U student -d gym -f /work/03_compare.sql > citus_results.txt
+```
+
+The `citus/` folder is mounted at `/work` in the coordinator, so no `docker cp` is needed.
+If `/work` is empty (Docker Desktop file sharing off), copy the files instead and use `/tmp/citus/...`:
+`docker cp . citus-coordinator:/tmp/citus`.
+`02_tables.sql` takes about 30 to 60 seconds. Run `03_compare.sql` twice and keep the second output
+(`citus_results.txt`). Results and discussion: `citus/RESULTS.md`.
+Stop: `docker compose stop` (keep data) or `docker compose down -v` (wipe). Shell: `docker exec -it citus-coordinator psql -U student -d gym`.
 
 ### 6. Interactive shells
 
