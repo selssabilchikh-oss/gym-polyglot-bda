@@ -21,7 +21,15 @@ postgres/
   logic.sql      2 functions, 1 trigger, 1 procedure
   booking.sql    concurrency-safe booking book_seat() (SELECT ... FOR UPDATE) + two-window demo
   views.sql      1 view + 1 materialized view
-  security.sql   3 roles, GRANT / REVOKE, row-level security   (run LAST)
+  security.sql   3 roles, GRANT / REVOKE, row-level security   (run LAST of Part A)
+performance/                   Part C: performance & tuning study
+  01_volume.sql    generate_series: 1,000 members, 1,000,000 check-ins (+ JSONB column meta)
+  queries.sql      the 3 measured queries (included by 02 and 04)
+  02_before.sql    EXPLAIN (ANALYZE, BUFFERS) with no index
+  03_indexes.sql   2 B-tree indexes + 1 GIN index (jsonb_path_ops)
+  04_after.sql     same 3 queries, after the indexes
+  05_tradeoff.sql  index size + insert cost with / without indexes (rolled back)
+  RESULTS.md       before / after table and the trade-off discussion
 mongo/
   workout_programs_seed.js     2,002 program documents (program > weeks > days > exercises)
   workout_programs_queries.js  6 queries, incl. 2 aggregations and an idempotent arrayFilters update
@@ -75,7 +83,21 @@ docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?a
 docker exec advdb-mongo mongosh "mongodb://student:student@localhost:27017/gym?authSource=admin" /tmp/gym-mongo/progress_logs_queries.js
 ```
 
-### 5. Interactive shells
+### 5. Part C: performance study (after step 3)
+
+```bash
+docker cp performance/. advdb-postgres:/tmp/gym-perf
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-perf/01_volume.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-perf/02_before.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-perf/03_indexes.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-perf/04_after.sql
+docker exec advdb-postgres psql -U student -d gym -v ON_ERROR_STOP=1 -f /tmp/gym-perf/05_tradeoff.sql
+```
+
+`01_volume.sql` takes about 10 to 30 seconds. Run `02_before.sql` twice and keep the second output (warm cache).
+Results and discussion: `performance/RESULTS.md`.
+
+### 6. Interactive shells
 
 ```bash
 docker exec -it advdb-postgres psql -U student -d gym
@@ -88,7 +110,7 @@ docker exec -it advdb-mongo mongosh "mongodb://student:student@localhost:27017/g
 docker compose down -v     # in the lab folder: stops AND wipes all data
 docker compose --profile sql --profile doc up -d
 ```
-then repeat steps 2 to 4.
+then repeat steps 2 to 5.
 
 ---
 
@@ -108,6 +130,10 @@ then repeat steps 2 to 4.
 | Roles, GRANT / REVOKE, RLS | `gym_admin`, `gym_trainer`, `gym_member`; RLS on `booking` |
 | NoSQL store, native model | MongoDB: `workout_programs` (nested tree), `progress_logs` (one document per session) |
 | ≥ 5 queries incl. aggregation | 9 queries, 5 of them aggregation pipelines |
+| C: volume with generate_series | `performance/01_volume.sql`: 1,000,000 rows in `checkin`, 1,000 members |
+| C: 3 queries, EXPLAIN (ANALYZE, BUFFERS) before / after | `queries.sql`, `02_before.sql`, `04_after.sql`, table in `RESULTS.md` |
+| C: B-tree + GIN indexes | `idx_checkin_member_at`, `idx_checkin_at` (B-tree), `idx_checkin_meta` (GIN on JSONB) |
+| C: one trade-off | `05_tradeoff.sql`: +60 % disk, inserts ≈ 1.8× slower |
 
 ---
 
