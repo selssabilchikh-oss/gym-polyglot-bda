@@ -90,16 +90,19 @@ printjson(
 
 // ---------------------------------------------------------------------
 // Q6 — UPDATE deep inside the arrays (arrayFilters)
-//      "In PRG-0001, every squat gets one more set."
+//      "The trainer of PRG-0001 sets EVERY squat of the program to 5 sets."
 //      $[]  = every week
 //      $[d] = only days that HAVE exercises (rest days have none)
 //      $[ex]= only exercises named squat
+//      $set (not $inc): the update is IDEMPOTENT -> running it again
+//      gives the same result (5 sets), so the demo can be replayed.
+//      1st run: modifiedCount 1 · next runs: modifiedCount 0 (already 5).
 // ---------------------------------------------------------------------
-print("\n--- Q6: add one set to every squat of PRG-0001 ---");
+print("\n--- Q6: set every squat of PRG-0001 to 5 sets ---");
 printjson(
   db.workout_programs.updateOne(
     { code: "PRG-0001" },
-    { $inc: { "weeks.$[].days.$[d].exercises.$[ex].sets": 1 } },
+    { $set: { "weeks.$[].days.$[d].exercises.$[ex].sets": 5 } },
     { arrayFilters: [ { "d.exercises": { $exists: true } }, { "ex.name": "squat" } ] }
   )
 );
